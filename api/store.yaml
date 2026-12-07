@@ -1,0 +1,116 @@
+openapi: 3.0.3
+info:
+  title: ВышBuild — File Storing Service
+  version: 1.0.0
+  description: Внутренний API. Хранит исходные байты без распаковки и проверки ZIP. Пустые и повреждённые файлы
+    допустимы; лимит — 10 МиБ (10485760 байт).
+servers:
+  - url: http://store:8080
+tags:
+  - name: Artifacts
+paths:
+  /artifacts:
+    post:
+      tags: [Artifacts]
+      operationId: createArtifact
+      summary: Сохранить артефакт
+      description: Бинарное тело, без multipart и Base64. Лимит проверяется по прочитанным байтам. Каждый POST создаёт
+        новый артефакт; при потере ответа файл мог сохраниться.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '201':
+          description: Данные сохранены.
+          headers:
+            Location:
+              schema: {type: string}
+              description: Относительный путь к созданному ресурсу.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtifactCreated'}
+        '400':
+          description: Некорректный запрос или идентификатор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          description: Файл превышает 10 МиБ (10485760 байт).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '415':
+          description: Неподдерживаемый Content-Type.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /artifacts/{artifact_id}:
+    get:
+      tags: [Artifacts]
+      operationId: getArtifact
+      summary: Получить исходные байты артефакта
+      description: Возвращает исходные байты. Нет метаданных — 404; метаданные есть, файл недоступен — 500.
+      parameters:
+        - {$ref: '#/components/parameters/ArtifactId'}
+      responses:
+        '200':
+          description: Успешный ответ.
+          headers:
+            Content-Length:
+              schema: {type: integer, format: int64, minimum: 0, maximum: 10485760}
+              description: Размер файла в байтах.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400':
+          description: Некорректный запрос или идентификатор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Не найдено.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+components:
+  parameters:
+    ArtifactId:
+      name: artifact_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/ArtifactId'}
+  schemas:
+    ArtifactId: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+    ArtifactCreated:
+      type: object
+      required: [artifact_id, size_bytes, created_at]
+      properties:
+        artifact_id: {$ref: '#/components/schemas/ArtifactId'}
+        size_bytes: {type: integer, format: int64, minimum: 0, maximum: 10485760}
+        created_at: {type: string, format: date-time}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [invalid_request, artifact_too_large, unsupported_media_type, invalid_artifact_id, artifact_not_found,
+            internal_error, service_unavailable]
+        message: {type: string}
+  responses:
+    InternalError:
+      description: Внутренняя ошибка; сохранение результата не гарантируется.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ServiceUnavailable:
+      description: Сервис или его БД временно недоступны.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}

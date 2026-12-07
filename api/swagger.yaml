@@ -1,0 +1,333 @@
+openapi: 3.0.3
+info:
+  title: ВышBuild — API Gateway
+  version: 1.0.0
+  description: Публичный API. Анализ синхронный; автоматических повторов нет. После подтверждения Store ошибки содержат
+    artifact_id. При таймауте сдача и отчёт могли сохраниться.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Submissions
+  - name: Reports
+paths:
+  /submissions:
+    post:
+      tags: [Submissions]
+      operationId: uploadSubmission
+      summary: Загрузить новую работу и синхронно получить результат проверки
+      description: Проверяет поля и размер файла до вызова Store, затем вызывает Analyze. Лимит 10 МиБ относится
+        только к файлу, без multipart-обвязки. Файл не распаковывается. После сбоя пользователь загружает файл заново;
+        создаётся новый артефакт, возможна ещё одна сдача.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [student_id, assignment_id, file]
+              properties:
+                student_id: {$ref: '#/components/schemas/Identifier'}
+                assignment_id: {$ref: '#/components/schemas/Identifier'}
+                file: {type: string, format: binary}
+      responses:
+        '201': {$ref: '#/components/responses/ReportCreated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413':
+          description: Файл превышает 10 МиБ (10485760 байт).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '415':
+          description: Неподдерживаемый Content-Type.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/ArtifactNotFound'}
+        '500': {$ref: '#/components/responses/SubmissionInternalError'}
+        '502': {$ref: '#/components/responses/SubmissionDependencyError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '504': {$ref: '#/components/responses/SubmissionTimeout'}
+  /students/{student_id}/submissions:
+    get:
+      tags: [Submissions]
+      operationId: listStudentSubmissions
+      summary: Получить все сдачи студента по всем заданиям
+      parameters:
+        - {$ref: '#/components/parameters/StudentId'}
+      responses:
+        '200': {$ref: '#/components/responses/SubmissionList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/ReadDependencyError'}
+        '503': {$ref: '#/components/responses/ReadServiceUnavailable'}
+        '504': {$ref: '#/components/responses/ReadTimeout'}
+  /assignments/{assignment_id}/submissions:
+    get:
+      tags: [Submissions]
+      operationId: listAssignmentSubmissions
+      summary: Получить все сдачи и краткие результаты по заданию
+      parameters:
+        - {$ref: '#/components/parameters/AssignmentId'}
+      responses:
+        '200': {$ref: '#/components/responses/SubmissionList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/ReadDependencyError'}
+        '503': {$ref: '#/components/responses/ReadServiceUnavailable'}
+        '504': {$ref: '#/components/responses/ReadTimeout'}
+  /reports/{report_id}:
+    get:
+      tags: [Reports]
+      operationId: getReport
+      summary: Получить сохранённый отчёт в JSON
+      parameters:
+        - {$ref: '#/components/parameters/ReportId'}
+      responses:
+        '200':
+          description: Успешный ответ.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/ReportNotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/ReadDependencyError'}
+        '503': {$ref: '#/components/responses/ReadServiceUnavailable'}
+        '504': {$ref: '#/components/responses/ReadTimeout'}
+  /reports/{report_id}/html:
+    get:
+      tags: [Reports]
+      operationId: getReportHtml
+      summary: Получить HTML-страницу отдельного отчёта
+      description: Формирует страницу через html/template. Сохранённый технический отчёт возвращается с 200; ошибки
+        получения — в JSON.
+      parameters:
+        - {$ref: '#/components/parameters/ReportId'}
+      responses:
+        '200':
+          description: Успешный ответ.
+          content:
+            text/html:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/ReportNotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/ReadDependencyError'}
+        '503': {$ref: '#/components/responses/ReadServiceUnavailable'}
+        '504': {$ref: '#/components/responses/ReadTimeout'}
+components:
+  parameters:
+    StudentId:
+      name: student_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Identifier'}
+    AssignmentId:
+      name: assignment_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Identifier'}
+    ReportId:
+      name: report_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Identifier'}
+  schemas:
+    Identifier: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+    Report:
+      allOf:
+        - {$ref: '#/components/schemas/SubmissionMetadata'}
+        - type: object
+          required: [report_id, created_at, status, success, checks, error]
+          properties:
+            report_id: {$ref: '#/components/schemas/Identifier'}
+            created_at: {type: string, format: date-time}
+            status: {type: string, enum: [passed, failed, error]}
+            success: {type: boolean, nullable: true}
+            checks: {$ref: '#/components/schemas/Checks'}
+            error: {$ref: '#/components/schemas/TechnicalError'}
+      description: 'passed/failed: success=true/false, error=null. error: success=null, все проверки skipped. Если
+        ZIP не открыт, зависимые проверки skipped.'
+    SubmissionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/SubmissionSummary'}
+    SubmissionMetadata:
+      type: object
+      required: [submission_id, student_id, assignment_id, artifact_id, submitted_at]
+      properties:
+        submission_id: {$ref: '#/components/schemas/Identifier'}
+        student_id: {$ref: '#/components/schemas/Identifier'}
+        assignment_id: {$ref: '#/components/schemas/Identifier'}
+        artifact_id: {$ref: '#/components/schemas/Identifier'}
+        submitted_at: {type: string, format: date-time}
+    Checks:
+      type: object
+      required: [zip_valid, nonempty_file, nonempty_go_file]
+      properties:
+        zip_valid:
+          allOf:
+            - {$ref: '#/components/schemas/CheckResult'}
+        nonempty_file:
+          allOf:
+            - {$ref: '#/components/schemas/CheckResult'}
+        nonempty_go_file:
+          allOf:
+            - {$ref: '#/components/schemas/CheckResult'}
+    TechnicalError:
+      type: object
+      nullable: true
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [artifact_not_found, store_unavailable, store_error, store_timeout]
+        message: {type: string}
+    SubmissionSummary:
+      allOf:
+        - {$ref: '#/components/schemas/SubmissionMetadata'}
+        - type: object
+          required: [status, success, report_id]
+          properties:
+            status: {type: string, enum: [processing, passed, failed, error]}
+            success: {type: boolean, nullable: true}
+            report_id:
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 9223372036854775807
+              nullable: true
+      description: 'processing — результата нет; passed/failed — проверка; error — технический сбой. success: true/false
+        для passed/failed, иначе null. report_id=null, если отчёта нет.'
+    CheckResult:
+      type: object
+      required: [status, message]
+      properties:
+        status: {type: string, enum: [passed, failed, skipped]}
+        message: {type: string}
+    ErrorCode:
+      type: string
+      enum: [invalid_request, unsupported_media_type, artifact_too_large, report_not_found, artifact_not_found,
+        store_unavailable, store_error, store_timeout, analyze_unavailable, analyze_error, analyze_timeout,
+        internal_error, service_unavailable]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+    ArtifactError:
+      description: Известен только artifact_id; регистрация сдачи не подтверждена.
+      type: object
+      additionalProperties: false
+      required: [code, message, artifact_id]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+        artifact_id: {$ref: '#/components/schemas/Identifier'}
+    SubmissionError:
+      description: Сдача зарегистрирована; сохранение отчёта не подтверждено.
+      type: object
+      additionalProperties: false
+      required: [code, message, artifact_id, submission_id]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+        artifact_id: {$ref: '#/components/schemas/Identifier'}
+        submission_id: {$ref: '#/components/schemas/Identifier'}
+    ReportError:
+      description: Сохранение сдачи и отчёта подтверждено.
+      type: object
+      additionalProperties: false
+      required: [code, message, artifact_id, submission_id, report_id]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+        artifact_id: {$ref: '#/components/schemas/Identifier'}
+        submission_id: {$ref: '#/components/schemas/Identifier'}
+        report_id: {$ref: '#/components/schemas/Identifier'}
+    SubmissionOperationError:
+      description: Форма ответа зависит от уже известных идентификаторов; неизвестные поля отсутствуют.
+      oneOf:
+        - {$ref: '#/components/schemas/Error'}
+        - {$ref: '#/components/schemas/ArtifactError'}
+        - {$ref: '#/components/schemas/SubmissionError'}
+        - {$ref: '#/components/schemas/ReportError'}
+  responses:
+    ReportCreated:
+      description: Сдача и отчёт сохранены, включая отрицательную проверку.
+      headers:
+        Location:
+          schema: {type: string}
+          description: Относительный путь к созданному ресурсу.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Report'}
+    BadRequest:
+      description: Некорректные поля, идентификаторы или тело запроса.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ReportNotFound:
+      description: Отчёт не найден.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ArtifactNotFound:
+      description: Артефакт не найден; сдача и технический отчёт сохранены.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReportError'}
+    InternalError:
+      description: Внутренняя ошибка Gateway при получении или отображении данных.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    SubmissionInternalError:
+      description: Ошибка Gateway; возвращаются только уже известные идентификаторы.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubmissionOperationError'}
+    SubmissionDependencyError:
+      description: Ошибка Store — без идентификаторов. Ошибка Analyze — с artifact_id и другими известными ID.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubmissionOperationError'}
+    ServiceUnavailable:
+      description: Store или Analyze вернул 503; идентификаторы — только известные.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubmissionOperationError'}
+    SubmissionTimeout:
+      description: Таймаут Store — без ID; таймаут Analyze — с artifact_id. Операция могла выполниться.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - {$ref: '#/components/schemas/Error'}
+              - {$ref: '#/components/schemas/ArtifactError'}
+              - {$ref: '#/components/schemas/ReportError'}
+    SubmissionList:
+      description: 'Все попытки; при отсутствии сдач — items: [].'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubmissionList'}
+    ReadDependencyError:
+      description: Ошибка получения данных из Analyze.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ReadServiceUnavailable:
+      description: Analyze временно недоступен.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ReadTimeout:
+      description: Таймаут получения данных из Analyze.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
